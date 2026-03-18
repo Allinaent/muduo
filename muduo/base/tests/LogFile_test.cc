@@ -1,5 +1,13 @@
+<<<<<<< ours
 #include "muduo/base/LogFile.h"
 #include "muduo/base/Logging.h"
+=======
+#include <muduo/base/LogFile.h>
+#include <muduo/base/Logging.h>
+#ifdef __MACH__
+#include <libgen.h>  // basename()
+#endif
+>>>>>>> theirs
 
 #include <unistd.h>
 

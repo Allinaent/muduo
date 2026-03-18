@@ -26,13 +26,20 @@ Socket::~Socket()
 
 bool Socket::getTcpInfo(struct tcp_info* tcpi) const
 {
+#ifdef __APPLE__
+  return false;
+#else
   socklen_t len = sizeof(*tcpi);
   memZero(tcpi, len);
   return ::getsockopt(sockfd_, SOL_TCP, TCP_INFO, tcpi, &len) == 0;
+#endif
 }
 
 bool Socket::getTcpInfoString(char* buf, int len) const
 {
+#ifdef __APPLE__
+  return false;
+#else
   struct tcp_info tcpi;
   bool ok = getTcpInfo(&tcpi);
   if (ok)
@@ -41,20 +48,21 @@ bool Socket::getTcpInfoString(char* buf, int len) const
              "rto=%u ato=%u snd_mss=%u rcv_mss=%u "
              "lost=%u retrans=%u rtt=%u rttvar=%u "
              "sshthresh=%u cwnd=%u total_retrans=%u",
-             tcpi.tcpi_retransmits,  // Number of unrecovered [RTO] timeouts
-             tcpi.tcpi_rto,          // Retransmit timeout in usec
-             tcpi.tcpi_ato,          // Predicted tick of soft clock in usec
+             tcpi.tcpi_retransmits,
+             tcpi.tcpi_rto,
+             tcpi.tcpi_ato,
              tcpi.tcpi_snd_mss,
              tcpi.tcpi_rcv_mss,
-             tcpi.tcpi_lost,         // Lost packets
-             tcpi.tcpi_retrans,      // Retransmitted packets out
-             tcpi.tcpi_rtt,          // Smoothed round trip time in usec
-             tcpi.tcpi_rttvar,       // Medium deviation
+             tcpi.tcpi_lost,
+             tcpi.tcpi_retrans,
+             tcpi.tcpi_rtt,
+             tcpi.tcpi_rttvar,
              tcpi.tcpi_snd_ssthresh,
              tcpi.tcpi_snd_cwnd,
-             tcpi.tcpi_total_retrans);  // Total retransmits for entire connection
+             tcpi.tcpi_total_retrans);
   }
   return ok;
+#endif
 }
 
 void Socket::bindAddress(const InetAddress& addr)

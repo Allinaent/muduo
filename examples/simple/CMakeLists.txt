@@ -29,3 +29,6 @@ target_link_libraries(simple_timeclient muduo_net)
 add_executable(simple_chargenclient chargenclient/chargenclient.cc)
 target_link_libraries(simple_chargenclient muduo_net)
 
+add_executable(simple_chatserver chatserver/chat_server.cc)
+target_link_libraries(simple_chatserver muduo_net)
+

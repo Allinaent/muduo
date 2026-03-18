@@ -13,10 +13,14 @@
 #include <errno.h>
 #include <stdio.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <pthread.h>
+#else
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <linux/unistd.h>
+#endif
 
 namespace muduo
 {
@@ -25,7 +29,13 @@ namespace detail
 
 pid_t gettid()
 {
+#ifdef __APPLE__
+  uint64_t tid;
+  pthread_threadid_np(NULL, &tid);
+  return static_cast<pid_t>(tid);
+#else
   return static_cast<pid_t>(::syscall(SYS_gettid));
+#endif
 }
 
 void afterFork()
@@ -75,7 +85,11 @@ struct ThreadData
     latch_ = NULL;
 
     muduo::CurrentThread::t_threadName = name_.empty() ? "muduoThread" : name_.c_str();
+#ifdef __APPLE__
+    pthread_setname_np(muduo::CurrentThread::t_threadName);
+#else
     ::prctl(PR_SET_NAME, muduo::CurrentThread::t_threadName);
+#endif
     try
     {
       func_();

@@ -16,7 +16,6 @@ set(net_SRCS
   InetAddress.cc
   Poller.cc
   poller/DefaultPoller.cc
-  poller/EPollPoller.cc
   poller/PollPoller.cc
   Socket.cc
   SocketsOps.cc
@@ -26,6 +25,10 @@ set(net_SRCS
   Timer.cc
   TimerQueue.cc
   )
+
+if(NOT APPLE)
+  list(APPEND net_SRCS poller/EPollPoller.cc)
+endif()
 
 add_library(muduo_net ${net_SRCS})
 target_link_libraries(muduo_net muduo_base)

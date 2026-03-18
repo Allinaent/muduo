@@ -1,5 +1,6 @@
 add_subdirectory(ace/ttcp)
 add_subdirectory(asio/chat)
+add_subdirectory(chatroom)
 add_subdirectory(asio/tutorial)
 add_subdirectory(fastcgi)
 add_subdirectory(filetransfer)

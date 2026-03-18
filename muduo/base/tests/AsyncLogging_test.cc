@@ -4,7 +4,13 @@
 
 #include <stdio.h>
 #include <sys/resource.h>
+<<<<<<< ours
 #include <unistd.h>
+=======
+#ifdef __MACH__
+#include <libgen.h>  // basename()
+#endif
+>>>>>>> theirs
 
 off_t kRollSize = 500*1000*1000;
 

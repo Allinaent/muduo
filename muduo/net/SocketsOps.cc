@@ -27,8 +27,6 @@ namespace
 
 typedef struct sockaddr SA;
 
-
-#if VALGRIND || defined (NO_ACCEPT4)
 void setNonBlockAndCloseOnExec(int sockfd)
 {
   // non-block
@@ -45,9 +43,8 @@ void setNonBlockAndCloseOnExec(int sockfd)
 
   (void)ret;
 }
-#endif
 
-}  // namespace
+}
 
 const struct sockaddr* sockets::sockaddr_cast(const struct sockaddr_in6* addr)
 {
@@ -76,7 +73,6 @@ const struct sockaddr_in6* sockets::sockaddr_in6_cast(const struct sockaddr* add
 
 int sockets::createNonblockingOrDie(sa_family_t family)
 {
-#if VALGRIND
   int sockfd = ::socket(family, SOCK_STREAM, IPPROTO_TCP);
   if (sockfd < 0)
   {
@@ -84,13 +80,6 @@ int sockets::createNonblockingOrDie(sa_family_t family)
   }
 
   setNonBlockAndCloseOnExec(sockfd);
-#else
-  int sockfd = ::socket(family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, IPPROTO_TCP);
-  if (sockfd < 0)
-  {
-    LOG_SYSFATAL << "sockets::createNonblockingOrDie";
-  }
-#endif
   return sockfd;
 }
 
@@ -115,13 +104,8 @@ void sockets::listenOrDie(int sockfd)
 int sockets::accept(int sockfd, struct sockaddr_in6* addr)
 {
   socklen_t addrlen = static_cast<socklen_t>(sizeof *addr);
-#if VALGRIND || defined (NO_ACCEPT4)
   int connfd = ::accept(sockfd, sockaddr_cast(addr), &addrlen);
   setNonBlockAndCloseOnExec(connfd);
-#else
-  int connfd = ::accept4(sockfd, sockaddr_cast(addr),
-                         &addrlen, SOCK_NONBLOCK | SOCK_CLOEXEC);
-#endif
   if (connfd < 0)
   {
     int savedErrno = errno;
@@ -161,17 +145,17 @@ int sockets::connect(int sockfd, const struct sockaddr* addr)
   return ::connect(sockfd, addr, static_cast<socklen_t>(sizeof(struct sockaddr_in6)));
 }
 
-ssize_t sockets::read(int sockfd, void *buf, size_t count)
+ssize_t sockets::read(int sockfd, void* buf, size_t count)
 {
   return ::read(sockfd, buf, count);
 }
 
-ssize_t sockets::readv(int sockfd, const struct iovec *iov, int iovcnt)
+ssize_t sockets::readv(int sockfd, const struct iovec* iov, int iovcnt)
 {
   return ::readv(sockfd, iov, iovcnt);
 }
 
-ssize_t sockets::write(int sockfd, const void *buf, size_t count)
+ssize_t sockets::write(int sockfd, const void* buf, size_t count)
 {
   return ::write(sockfd, buf, count);
 }
@@ -198,36 +182,39 @@ void sockets::toIpPort(char* buf, size_t size,
   if (addr->sa_family == AF_INET6)
   {
     buf[0] = '[';
-    toIp(buf+1, size-1, addr);
-    size_t end = ::strlen(buf);
     const struct sockaddr_in6* addr6 = sockaddr_in6_cast(addr);
-    uint16_t port = sockets::networkToHost16(addr6->sin6_port);
+    ::inet_ntop(AF_INET6, &addr6->sin6_addr, buf+1, static_cast<socklen_t>(size-1));
+    size_t end = ::strlen(buf);
+    const struct sockaddr_in6* sin6 = sockaddr_in6_cast(addr);
+    uint16_t port = sockets::networkToHost16(sin6->sin6_port);
     assert(size > end);
     snprintf(buf+end, size-end, "]:%u", port);
-    return;
   }
-  toIp(buf, size, addr);
-  size_t end = ::strlen(buf);
-  const struct sockaddr_in* addr4 = sockaddr_in_cast(addr);
-  uint16_t port = sockets::networkToHost16(addr4->sin_port);
-  assert(size > end);
-  snprintf(buf+end, size-end, ":%u", port);
+  else
+  {
+    const struct sockaddr_in* addr4 = sockaddr_in_cast(addr);
+    ::inet_ntop(AF_INET, &addr4->sin_addr, buf, static_cast<socklen_t>(size));
+    size_t end = ::strlen(buf);
+    uint16_t port = sockets::networkToHost16(addr4->sin_port);
+    assert(size > end);
+    snprintf(buf+end, size-end, ":%u", port);
+  }
 }
 
 void sockets::toIp(char* buf, size_t size,
                    const struct sockaddr* addr)
 {
-  if (addr->sa_family == AF_INET)
-  {
-    assert(size >= INET_ADDRSTRLEN);
-    const struct sockaddr_in* addr4 = sockaddr_in_cast(addr);
-    ::inet_ntop(AF_INET, &addr4->sin_addr, buf, static_cast<socklen_t>(size));
-  }
-  else if (addr->sa_family == AF_INET6)
+  if (addr->sa_family == AF_INET6)
   {
     assert(size >= INET6_ADDRSTRLEN);
     const struct sockaddr_in6* addr6 = sockaddr_in6_cast(addr);
     ::inet_ntop(AF_INET6, &addr6->sin6_addr, buf, static_cast<socklen_t>(size));
+  }
+  else
+  {
+    assert(size >= INET_ADDRSTRLEN);
+    const struct sockaddr_in* addr4 = sockaddr_in_cast(addr);
+    ::inet_ntop(AF_INET, &addr4->sin_addr, buf, static_cast<socklen_t>(size));
   }
 }
 
@@ -298,10 +285,10 @@ bool sockets::isSelfConnect(int sockfd)
   struct sockaddr_in6 peeraddr = getPeerAddr(sockfd);
   if (localaddr.sin6_family == AF_INET)
   {
-    const struct sockaddr_in* laddr4 = reinterpret_cast<struct sockaddr_in*>(&localaddr);
-    const struct sockaddr_in* raddr4 = reinterpret_cast<struct sockaddr_in*>(&peeraddr);
-    return laddr4->sin_port == raddr4->sin_port
-        && laddr4->sin_addr.s_addr == raddr4->sin_addr.s_addr;
+    const struct sockaddr_in* localaddr4 = reinterpret_cast<struct sockaddr_in*>(&localaddr);
+    const struct sockaddr_in* peeraddr4 = reinterpret_cast<struct sockaddr_in*>(&peeraddr);
+    return localaddr4->sin_port == peeraddr4->sin_port
+        && localaddr4->sin_addr.s_addr == peeraddr4->sin_addr.s_addr;
   }
   else if (localaddr.sin6_family == AF_INET6)
   {
@@ -313,4 +300,3 @@ bool sockets::isSelfConnect(int sockfd)
     return false;
   }
 }
-

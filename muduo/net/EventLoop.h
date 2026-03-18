@@ -147,6 +147,9 @@ class EventLoop : noncopyable
   std::unique_ptr<Poller> poller_;
   std::unique_ptr<TimerQueue> timerQueue_;
   int wakeupFd_;
+#ifdef __APPLE__
+  int wakeupFd2_;
+#endif
   // unlike in TimerQueue, which is an internal class,
   // we don't expose Channel to client.
   std::unique_ptr<Channel> wakeupChannel_;

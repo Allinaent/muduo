@@ -8,7 +8,9 @@
 
 #include "muduo/net/Poller.h"
 #include "muduo/net/poller/PollPoller.h"
+#ifndef __APPLE__
 #include "muduo/net/poller/EPollPoller.h"
+#endif
 
 #include <stdlib.h>
 
@@ -22,6 +24,10 @@ Poller* Poller::newDefaultPoller(EventLoop* loop)
   }
   else
   {
+#ifdef __APPLE__
+    return new PollPoller(loop);
+#else
     return new EPollPoller(loop);
+#endif
   }
 }

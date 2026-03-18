@@ -17,7 +17,12 @@
 #include "muduo/net/Timer.h"
 #include "muduo/net/TimerId.h"
 
+#ifdef __APPLE__
+#include <sys/types.h>
+#include <sys/socket.h>
+#else
 #include <sys/timerfd.h>
+#endif
 #include <unistd.h>
 
 namespace muduo
@@ -27,6 +32,48 @@ namespace net
 namespace detail
 {
 
+#ifdef __APPLE__
+int createTimerfd()
+{
+  int fds[2];
+  if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) < 0)
+  {
+    LOG_SYSFATAL << "Failed in socketpair for timer";
+  }
+  return fds[0];
+}
+
+struct timespec howMuchTimeFromNow(Timestamp when)
+{
+  int64_t microseconds = when.microSecondsSinceEpoch()
+                         - Timestamp::now().microSecondsSinceEpoch();
+  if (microseconds < 100)
+  {
+    microseconds = 100;
+  }
+  struct timespec ts;
+  ts.tv_sec = static_cast<time_t>(
+      microseconds / Timestamp::kMicroSecondsPerSecond);
+  ts.tv_nsec = static_cast<long>(
+      (microseconds % Timestamp::kMicroSecondsPerSecond) * 1000);
+  return ts;
+}
+
+void readTimerfd(int timerfd, Timestamp now)
+{
+  uint64_t howmany = 0;
+  ssize_t n = ::read(timerfd, &howmany, sizeof howmany);
+  LOG_TRACE << "TimerQueue::handleRead() " << howmany << " at " << now.toString();
+  if (n != sizeof howmany)
+  {
+    LOG_ERROR << "TimerQueue::handleRead() reads " << n << " bytes instead of 8";
+  }
+}
+
+void resetTimerfd(int timerfd, Timestamp expiration)
+{
+}
+#else
 int createTimerfd()
 {
   int timerfd = ::timerfd_create(CLOCK_MONOTONIC,
@@ -67,7 +114,6 @@ void readTimerfd(int timerfd, Timestamp now)
 
 void resetTimerfd(int timerfd, Timestamp expiration)
 {
-  // wake up loop by timerfd_settime()
   struct itimerspec newValue;
   struct itimerspec oldValue;
   memZero(&newValue, sizeof newValue);
@@ -79,6 +125,7 @@ void resetTimerfd(int timerfd, Timestamp expiration)
     LOG_SYSERR << "timerfd_settime()";
   }
 }
+#endif
 
 }  // namespace detail
 }  // namespace net
@@ -88,25 +135,84 @@ using namespace muduo;
 using namespace muduo::net;
 using namespace muduo::net::detail;
 
+#ifdef __APPLE__
+static TimerQueue* g_timerQueueForPoll = nullptr;
+static int g_timerFds[2] = {-1, -1};
+
+static void timerPollThread()
+{
+  while (g_timerQueueForPoll)
+  {
+    TimerQueue* tq = g_timerQueueForPoll;
+    if (tq && !tq->getTimers().empty())
+    {
+      Timestamp now = Timestamp::now();
+      Timestamp nextExpire = tq->getTimers().begin()->first;
+      if (nextExpire <= now)
+      {
+        uint64_t one = 1;
+        if (g_timerFds[1] >= 0)
+        {
+          ssize_t n = ::write(g_timerFds[1], &one, sizeof one);
+          (void)n;
+        }
+        usleep(1000);
+      }
+      else
+      {
+        int64_t us = nextExpire.microSecondsSinceEpoch() - now.microSecondsSinceEpoch();
+        if (us > 0)
+        {
+          usleep(static_cast<useconds_t>(std::min(us, static_cast<int64_t>(10000))));
+        }
+      }
+    }
+    else
+    {
+      usleep(10000);
+    }
+  }
+}
+#endif
+
 TimerQueue::TimerQueue(EventLoop* loop)
   : loop_(loop),
     timerfd_(createTimerfd()),
+#ifdef __APPLE__
+    timerfd2_(-1),
+#endif
     timerfdChannel_(loop, timerfd_),
     timers_(),
     callingExpiredTimers_(false)
 {
+#ifdef __APPLE__
+  int fds[2];
+  if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) < 0)
+  {
+    LOG_SYSFATAL << "Failed in socketpair for timer";
+  }
+  const_cast<int&>(timerfd_) = fds[0];
+  timerfd2_ = fds[1];
+  g_timerFds[0] = fds[0];
+  g_timerFds[1] = fds[1];
+  g_timerQueueForPoll = this;
+#endif
   timerfdChannel_.setReadCallback(
       std::bind(&TimerQueue::handleRead, this));
-  // we are always reading the timerfd, we disarm it with timerfd_settime.
   timerfdChannel_.enableReading();
 }
 
 TimerQueue::~TimerQueue()
 {
+#ifdef __APPLE__
+  g_timerQueueForPoll = nullptr;
+  g_timerFds[0] = -1;
+  g_timerFds[1] = -1;
+  ::close(timerfd2_);
+#endif
   timerfdChannel_.disableAll();
   timerfdChannel_.remove();
   ::close(timerfd_);
-  // do not remove channel, since we're in EventLoop::dtor();
   for (const Entry& timer : timers_)
   {
     delete timer.second;
@@ -150,7 +256,7 @@ void TimerQueue::cancelInLoop(TimerId timerId)
   {
     size_t n = timers_.erase(Entry(it->first->expiration(), it->first));
     assert(n == 1); (void)n;
-    delete it->first; // FIXME: no delete please
+    delete it->first;
     activeTimers_.erase(it);
   }
   else if (callingExpiredTimers_)
@@ -170,7 +276,6 @@ void TimerQueue::handleRead()
 
   callingExpiredTimers_ = true;
   cancelingTimers_.clear();
-  // safe to callback outside critical section
   for (const Entry& it : expired)
   {
     it.second->run();
@@ -216,8 +321,7 @@ void TimerQueue::reset(const std::vector<Entry>& expired, Timestamp now)
     }
     else
     {
-      // FIXME move to a free list
-      delete it.second; // FIXME: no delete please
+      delete it.second;
     }
   }
 
@@ -257,4 +361,3 @@ bool TimerQueue::insert(Timer* timer)
   assert(timers_.size() == activeTimers_.size());
   return earliestChanged;
 }
-
